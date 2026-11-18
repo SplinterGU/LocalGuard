@@ -95,10 +95,13 @@ public final class MainActivity extends Activity {
     }
     private void toggleProtection() {
         if (AppState.running || AppState.starting) {
+            state.setProtectionRequested(false);
+
             startService(
                     new Intent(this, GuardService.class)
                             .setAction(GuardService.STOP)
             );
+
             return;
         }
         if (!save()) return;
@@ -115,10 +118,29 @@ public final class MainActivity extends Activity {
         if (request==NOTIFICATIONS_REQUEST) startProtection();
     }
     private void startProtection() {
+        if (AppState.running || AppState.starting) {
+            return;
+        }
+
         try {
-            AppState.starting=true;AppState.error="";
-            startForegroundService(new Intent(this,GuardService.class).setAction(GuardService.START));
-        } catch (RuntimeException exception) { AppState.starting=false;AppState.error=exception.toString(); }
+            state.setProtectionRequested(true);
+
+            AppState.starting = true;
+            AppState.error = "";
+
+            startForegroundService(
+                    new Intent(this, GuardService.class)
+                            .setAction(GuardService.START)
+            );
+
+        } catch (RuntimeException exception) {
+            AppState.starting = false;
+
+            AppState.error = exception.getMessage() == null
+                    ? exception.getClass().getSimpleName()
+                    : exception.getMessage();
+        }
+
         render();
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
@@ -145,7 +167,29 @@ public final class MainActivity extends Activity {
         saved.putInt("draft_resolver",resolver.getSelectedItemPosition());
         super.onSaveInstanceState(saved);
     }
-    @Override protected void onResume() { super.onResume();handler.removeCallbacks(refresh);handler.post(refresh); }
+    private void restoreProtectionIfRequested() {
+        if (!state.isProtectionRequested()) {
+            return;
+        }
+
+        if (AppState.running || AppState.starting) {
+            return;
+        }
+
+        Intent consent = VpnService.prepare(this);
+
+        if (consent != null) {
+            AppState.error =
+                    "La protección estaba activada, pero falta autorizar "
+                    + "la VPN. Pulsá Activar protección para autorizarla.";
+
+            render();
+            return;
+        }
+
+        startProtection();
+    }
+    @Override protected void onResume() { super.onResume(); restoreProtectionIfRequested(); handler.removeCallbacks(refresh); handler.post(refresh); }
     @Override protected void onPause() { handler.removeCallbacks(refresh);super.onPause(); }
     @Override protected void onDestroy() { handler.removeCallbacks(refresh);super.onDestroy(); }
 }

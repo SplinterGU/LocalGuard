@@ -152,5 +152,6 @@ public final class TcpDns {
             }
         }
     }
+    public synchronized boolean hasSessions() { return !sessions.isEmpty(); }
     public synchronized void close() { sessions.clear(); }
 }

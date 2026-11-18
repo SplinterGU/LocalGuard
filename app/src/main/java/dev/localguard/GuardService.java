@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -41,11 +42,17 @@ public final class GuardService extends VpnService {
 
     private static final byte[] WAKE_BYTE = {1};
 
+    // El hilo del túnel se despierta por tráfico, por el socket de control
+    // (parada, cola de salida) o por errores del TUN. Este tiempo es solo una
+    // red de seguridad, no un latido: en reposo evita despertar la CPU cada segundo.
+    private static final int POLL_TIMEOUT_MS = 30_000;
+
     private final Handler mainHandler =
             new Handler(Looper.getMainLooper());
 
     private AppState state;
     private volatile Run current;
+    private volatile long lastFailureLog;
 
     private static final class Run {
         ParcelFileDescriptor tun;
@@ -57,6 +64,7 @@ public final class GuardService extends VpnService {
                 new ArrayBlockingQueue<>(256);
 
         final AtomicBoolean released = new AtomicBoolean(false);
+        final AtomicBoolean tickScheduled = new AtomicBoolean(false);
 
         Thread reader;
         ThreadPoolExecutor workers;
@@ -76,13 +84,27 @@ public final class GuardService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
+            state.setProtectionRequested(false);
+
             requestStop();
             stopSelf();
+
+            return START_NOT_STICKY;
+        }
+
+        if (intent != null && START.equals(intent.getAction())) {
+            state.setProtectionRequested(true);
+        }
+
+        if (!state.isProtectionRequested()) {
+            requestStop();
+            stopSelf();
+
             return START_NOT_STICKY;
         }
 
         if (current != null) {
-            return START_NOT_STICKY;
+            return START_STICKY;
         }
 
         AppState.starting = true;
@@ -161,6 +183,9 @@ public final class GuardService extends VpnService {
                     new ThreadPoolExecutor.AbortPolicy()
             );
 
+            // Sin consultas en curso, los hilos terminan tras el keep-alive.
+            run.workers.allowCoreThreadTimeOut(true);
+
             run.tcp = new TcpDns(
                     run.workers,
                     packet -> enqueue(run, packet),
@@ -169,17 +194,7 @@ public final class GuardService extends VpnService {
 
             run.timer = Executors.newSingleThreadScheduledExecutor();
 
-            run.timer.scheduleAtFixedRate(
-                    () -> {
-                        if (!run.closed) {
-                            run.tcp.tick();
-                        }
-                    },
-                    1,
-                    1,
-                    TimeUnit.SECONDS
-            );
-
+            // El tick TCP se programa bajo demanda (ver scheduleTick), no cada segundo.
             run.timer.scheduleAtFixedRate(
                     state::persist,
                     15,
@@ -205,9 +220,11 @@ public final class GuardService extends VpnService {
 
             requestStop();
             stopSelf();
+
+            return START_NOT_STICKY;
         }
 
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private void foreground() {
@@ -300,7 +317,7 @@ public final class GuardService extends VpnService {
                 wakePoll.revents = 0;
 
                 try {
-                    Os.poll(descriptors, 1000);
+                    Os.poll(descriptors, POLL_TIMEOUT_MS);
                 } catch (ErrnoException exception) {
                     if (exception.errno == OsConstants.EINTR) {
                         continue;
@@ -392,6 +409,7 @@ public final class GuardService extends VpnService {
 
             if (packet.protocol == 6) {
                 run.tcp.accept(packet);
+                scheduleTick(run);
                 continue;
             }
 
@@ -425,6 +443,36 @@ public final class GuardService extends VpnService {
                     );
                 }
             }
+        }
+    }
+
+    // Programa un único tick TCP por segundo mientras existan sesiones. Sin
+    // sesiones no se reprograma, así que en reposo no hay despertares periódicos.
+    private void scheduleTick(Run run) {
+        if (run.closed || !run.tickScheduled.compareAndSet(false, true)) {
+            return;
+        }
+
+        try {
+            run.timer.schedule(
+                    () -> {
+                        run.tickScheduled.set(false);
+
+                        if (run.closed) {
+                            return;
+                        }
+
+                        run.tcp.tick();
+
+                        if (run.tcp.hasSessions()) {
+                            scheduleTick(run);
+                        }
+                    },
+                    1,
+                    TimeUnit.SECONDS
+            );
+        } catch (RejectedExecutionException exception) {
+            run.tickScheduled.set(false);
         }
     }
 
@@ -567,6 +615,8 @@ public final class GuardService extends VpnService {
             return response;
 
         } catch (Exception exception) {
+            logFailure(domain, exception);
+
             if (!run.closed) {
                 state.failed.incrementAndGet();
                 state.log(domain, "ERROR DNS");
@@ -574,6 +624,19 @@ public final class GuardService extends VpnService {
 
             return Dns.error(query, 2);
         }
+    }
+
+    // Deja constancia del motivo real de un fallo de resolución, como mucho una vez
+    // cada 10 s para no inundar el log cuando fallan muchas consultas seguidas.
+    private void logFailure(String domain, Exception exception) {
+        long now = SystemClock.elapsedRealtime();
+
+        if (now - lastFailureLog < 10_000) {
+            return;
+        }
+
+        lastFailureLog = now;
+        Log.w(TAG, "Fallo al resolver " + domain + ": " + exception);
     }
 
     private void requestStop() {
@@ -666,9 +729,12 @@ public final class GuardService extends VpnService {
 
     @Override
     public void onRevoke() {
-        requestStop();
-        stopSelf();
-        super.onRevoke();
+        state.setProtectionRequested(false);
+
+        mainHandler.post(() -> {
+            requestStop();
+            stopSelf();
+        });
     }
 
     @Override

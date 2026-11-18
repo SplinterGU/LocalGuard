@@ -30,7 +30,7 @@ Cuando llega una consulta a ese servidor:
 1. Interpreta el paquete IPv4 y su transporte UDP o TCP.
 2. Lee la pregunta DNS y comprueba las reglas y excepciones.
 3. Si el dominio está bloqueado, genera una respuesta NXDOMAIN.
-4. Si está permitido, consulta al proveedor DNS seleccionado mediante un socket protegido y vinculado a una red física.
+4. Si está permitido, consulta al proveedor DNS seleccionado mediante un socket protegido y vinculado a una red física. Si hay varias redes (por ejemplo Wi-Fi y datos móviles a la vez), prueba primero la activa y después las demás, con Wi-Fi/Ethernet antes que móvil. Si una red no puede usarse, por ejemplo porque Android deniega vincular un socket a ella, pasa a la siguiente y recuerda la última que funcionó. Los fallos se registran en `logcat` (`LocalGuard`), como máximo uno cada 10 s.
 5. Encapsula la respuesta en un paquete IP/UDP o IP/TCP y la devuelve al sistema.
 
 ```text
@@ -74,7 +74,8 @@ La aplicación no captura todo el tráfico del dispositivo. Las conexiones a otr
 | Respuesta de bloqueo | NXDOMAIN, código DNS 3 |
 | Persistencia | SharedPreferences para configuración y contadores |
 | Historial | Hasta 100 entradas en memoria; sin archivo persistente |
-| Reinicio automático del servicio | Deshabilitado: START_NOT_STICKY |
+| Reinicio automático del servicio | START_STICKY mientras la protección esté solicitada; con parada explícita o protección desactivada devuelve START_NOT_STICKY |
+| Actividad en reposo | Sin temporizadores periódicos de red: el hilo del túnel espera con `Os.poll()` hasta 30 s como red de seguridad y el tick TCP solo corre mientras haya sesiones DNS/TCP |
 
 El hilo del túnel centraliza la lectura, escritura y cierre del descriptor. Los workers procesan las consultas y encolan los paquetes de respuesta. La parada señala la salida del hilo sin esperar cierres de sockets o locks desde el hilo principal; primero se cierra el TUN y después se liberan los demás recursos.
 
@@ -92,7 +93,8 @@ Se anuncia un DNS IPv4, pero también se procesan consultas AAAA. El tráfico IP
 
 ### Límites de recursos
 
-- Hasta 8 workers y una cola de 128 tareas.
+- Hasta 8 workers y una cola de 128 tareas. Los hilos inactivos terminan a los 30 s.
+- Búfer de recepción UDP de 4 KB por hilo, reutilizado entre consultas. Si una respuesta llena el búfer, se descarta y se repite la consulta por TCP.
 - Cola de salida de hasta 256 paquetes.
 - Hasta 64 sesiones DNS/TCP locales.
 - Hasta 8 consultas TCP pendientes en cola por sesión, además de la consulta en ejecución.
@@ -176,7 +178,8 @@ Una VPN local de filtrado DNS no proporciona anonimato ni sustituye una VPN de t
 - No reensambla paquetes IP fragmentados.
 - No admite uso simultáneo con otra VPN.
 - No admite VPN siempre activa. No debe activarse Bloquear conexiones sin VPN, porque el tráfico no-DNS permanece fuera del túnel.
-- Si el sistema termina el servicio, no se garantiza que el filtrado continúe.
+- Si Android termina el proceso por falta de memoria, el servicio se reinicia solo (START_STICKY) siempre que la protección siga solicitada. Mientras no está en ejecución, la interfaz VPN desaparece con el proceso y las consultas DNS del dispositivo no se filtran hasta que el servicio vuelve a arrancar. Es un reinicio del sistema, no una garantía de continuidad.
+- En dispositivos con poca RAM, el sistema puede terminar el servicio con frecuencia. Excluir la app del ahorro de batería ayuda, pero no impide que Android lo mate bajo presión de memoria.
 
 ## Compilación
 

@@ -18,6 +18,8 @@ public final class AppState {
     public volatile String resolver;
     public final String base;
     private final Deque<String> logs=new ArrayDeque<>();
+    // Se usa solo dentro de log(), que está sincronizado.
+    private final SimpleDateFormat timeFormat=new SimpleDateFormat("HH:mm:ss",Locale.ROOT);
     private AppState(Context context) {
         preferences=context.getSharedPreferences("localguard",Context.MODE_PRIVATE);
         total.set(preferences.getLong("total",0));blocked.set(preferences.getLong("blocked",0));
@@ -46,7 +48,7 @@ public final class AppState {
         rules=checked;resolver=selectedResolver;
     }
     public synchronized void log(String domain,String result) {
-        String time=new SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date());
+        String time=timeFormat.format(new Date());
         logs.addFirst(time+"  "+result+"  "+domain);
         while (logs.size()>100) logs.removeLast();
     }
@@ -57,5 +59,15 @@ public final class AppState {
     }
     public synchronized void reset() {
         total.set(0);blocked.set(0);failed.set(0);logs.clear();persist();
+    }
+
+    public boolean isProtectionRequested() {
+        return preferences.getBoolean("protection_requested", false);
+    }
+
+    public void setProtectionRequested(boolean requested) {
+        preferences.edit()
+                .putBoolean("protection_requested", requested)
+                .apply();
     }
 }

@@ -124,9 +124,16 @@ public final class GuardService extends VpnService {
 
             run.upstream = new Upstream(this);
 
-            Network physical = run.upstream.network();
+            // Al encender el teléfono puede no haber red todavía. No es motivo
+            // para abortar: cada consulta busca la red disponible en su momento.
+            Network physical = null;
+            try {
+                physical = run.upstream.network();
+            } catch (IOException exception) {
+                Log.i(TAG, "Sin red al iniciar; se omite la comprobación de DNS privado");
+            }
 
-            if (Build.VERSION.SDK_INT >= 28) {
+            if (Build.VERSION.SDK_INT >= 28 && physical != null) {
                 ConnectivityManager manager =
                         getSystemService(ConnectivityManager.class);
 

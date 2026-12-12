@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="LocalGuard" android:theme="@style/AppTheme"
         android:icon="@drawable/ic_shield" android:allowBackup="false"
         android:supportsRtl="true" android:usesCleartextTraffic="false">
@@ -22,5 +23,13 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-controlled on-device DNS filtering using a local VPN; no remote VPN tunnel." />
         </service>
+        <service android:name=".GuardTileService" android:exported="true"
+            android:icon="@drawable/ic_shield" android:label="LocalGuard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+        </receiver>
     </application>
 </manifest>

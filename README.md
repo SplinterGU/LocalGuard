@@ -7,6 +7,8 @@ El bloqueo se realiza por dominio. LocalGuard no inspecciona páginas ni conteni
 ## Características
 
 - Activación y parada desde la aplicación o la notificación del servicio.
+- Reactivación automática al encender el teléfono si la protección estaba activada.
+- Botón de ajustes rápidos para activar o detener la protección sin abrir la app (se agrega desde la edición del panel). Si falta la autorización VPN, abre la app.
 - Autorización VPN mediante el diálogo de Android.
 - Lista inicial de dominios incluida en la aplicación.
 - Reglas adicionales editables en formato dominios o hosts.
@@ -152,6 +154,8 @@ No se admiten EasyList, expresiones regulares, reglas de URL ni filtros cosméti
 7. Detener mediante el botón de la aplicación o la acción de la notificación.
 
 Denegar las notificaciones no impide iniciar el servicio, pero limita su visibilidad.
+
+Si la protección estaba activada, se reactiva sola al encender el teléfono (tras el primer desbloqueo), siempre que la autorización VPN siga vigente. Detenerla desde la app o la notificación también desactiva ese arranque. Si al encender no hay red, el servicio arranca igualmente y omite la comprobación de DNS privado.
 
 Las aplicaciones y el sistema pueden conservar resoluciones en caché. Guardar una regla no invalida esas cachés ni cierra conexiones ya establecidas.
 
@@ -301,6 +305,8 @@ app/src/main/
 │   └── domains.txt
 ├── java/dev/localguard/
 │   ├── MainActivity.java
+│   ├── BootReceiver.java
+│   ├── GuardTileService.java
 │   ├── GuardService.java
 │   ├── AppState.java
 │   ├── DomainRules.java
